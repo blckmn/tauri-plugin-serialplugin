@@ -18,7 +18,40 @@ mod io_errors {
                 | std::io::ErrorKind::ConnectionAborted
                 | std::io::ErrorKind::ConnectionReset
                 | std::io::ErrorKind::UnexpectedEof
+        ) || is_windows_device_gone(err)
+    }
+
+    /// Win32 errors a read on a COM port handle fails with once its USB device
+    /// has left the bus (unplugged, or rebooted into a bootloader). std maps
+    /// these to `PermissionDenied` or `Uncategorized`, never to one of the kinds
+    /// above, so without this the hub keeps polling a dead handle and only ever
+    /// emits `Error` events.
+    #[cfg(windows)]
+    fn is_windows_device_gone(err: &std::io::Error) -> bool {
+        const ERROR_FILE_NOT_FOUND: i32 = 2;
+        const ERROR_ACCESS_DENIED: i32 = 5;
+        const ERROR_BAD_COMMAND: i32 = 22;
+        const ERROR_GEN_FAILURE: i32 = 31;
+        const ERROR_DEVICE_NOT_CONNECTED: i32 = 1167;
+        const ERROR_DEVICE_REMOVED: i32 = 1617;
+        matches!(
+            err.raw_os_error(),
+            Some(
+                ERROR_FILE_NOT_FOUND
+                    | ERROR_ACCESS_DENIED
+                    | ERROR_BAD_COMMAND
+                    | ERROR_GEN_FAILURE
+                    | ERROR_DEVICE_NOT_CONNECTED
+                    | ERROR_DEVICE_REMOVED
+            )
         )
+    }
+
+    // The same numbers are unrelated errno values elsewhere (5 is EIO, 22 is
+    // EINVAL), and POSIX already reports a hangup as BrokenPipe.
+    #[cfg(not(windows))]
+    fn is_windows_device_gone(_err: &std::io::Error) -> bool {
+        false
     }
 
     #[cfg(test)]
@@ -44,6 +77,27 @@ mod io_errors {
             let err = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied");
             assert!(!is_benign_read_error(&err));
             assert!(!is_disconnect_read_error(&err));
+        }
+
+        #[cfg(windows)]
+        #[test]
+        fn windows_device_gone_errors_are_disconnect() {
+            for code in [2, 5, 22, 31, 1167, 1617] {
+                let err = std::io::Error::from_raw_os_error(code);
+                assert!(!is_benign_read_error(&err), "os error {code}");
+                assert!(is_disconnect_read_error(&err), "os error {code}");
+            }
+        }
+
+        #[cfg(not(windows))]
+        #[test]
+        fn posix_errno_with_a_windows_number_is_not_disconnect() {
+            // EIO and EINVAL share the numbers of ERROR_ACCESS_DENIED and
+            // ERROR_BAD_COMMAND; they must not be read as a removed device.
+            for code in [5, 22] {
+                let err = std::io::Error::from_raw_os_error(code);
+                assert!(!is_disconnect_read_error(&err), "os error {code}");
+            }
         }
     }
 }
