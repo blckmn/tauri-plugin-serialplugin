@@ -77,7 +77,12 @@ pub fn enumerate_available_ports(
 
 #[cfg(target_os = "windows")]
 fn enrich_windows_serial_numbers(ports: &mut HashMap<String, HashMap<String, String>>) {
+    use std::os::windows::process::CommandExt;
     use std::process::Command;
+
+    // wmic is a console program: without CREATE_NO_WINDOW every enumeration
+    // (once a second while the port monitor runs) flashes a console window.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
     let output = match Command::new("wmic")
         .args([
@@ -87,6 +92,7 @@ fn enrich_windows_serial_numbers(ports: &mut HashMap<String, HashMap<String, Str
             "DeviceID,PNPDeviceID",
             "/format:csv",
         ])
+        .creation_flags(CREATE_NO_WINDOW)
         .output()
     {
         Ok(o) if o.status.success() => o,
