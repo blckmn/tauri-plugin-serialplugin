@@ -77,9 +77,13 @@ pub fn enumerate_available_ports(
 
 #[cfg(target_os = "windows")]
 fn enrich_windows_serial_numbers(ports: &mut HashMap<String, HashMap<String, String>>) {
+    use std::os::windows::process::CommandExt;
     use std::process::Command;
 
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
     let output = match Command::new("wmic")
+        .creation_flags(CREATE_NO_WINDOW)
         .args([
             "path",
             "Win32_SerialPort",
